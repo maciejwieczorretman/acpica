@@ -37,6 +37,10 @@ DtCreateOneTemplate (
     const ACPI_DMTABLE_DATA *TableData);
 
 static ACPI_STATUS
+DtCreateUbrtSubtableTemplates (
+    void);
+
+static ACPI_STATUS
 DtCreateAllTemplates (
     void);
 
@@ -187,10 +191,12 @@ Exit:
  * FUNCTION:    DtCreateOneTemplateFile
  *
  * PARAMETERS:  Signature           - ACPI table signature
+ *              TableCount          - Used for SSDTs in same file as DSDT
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Create one template file of the requested signature.
+ * DESCRIPTION: Create one template file of the requested signature. For
+ *              UBRT, also create the templates of its subtables.
  *
  ******************************************************************************/
 
@@ -248,8 +254,140 @@ DtCreateOneTemplateFile (
         return (AE_ERROR);
     }
 
+    /* CDAT has no ACPI signature in its binary header. */
+
+    if (ACPI_COMPARE_NAMESEG (Signature, ACPI_SIG_CDAT))
+    {
+        TableData = NULL;
+    }
+
     Status = DtCreateOneTemplate (Signature, TableCount, TableData);
+    if (ACPI_FAILURE (Status))
+    {
+        return (Status);
+    }
+
+    /*
+     * Special case for UBRT: the subtables are separate objects located
+     * via the root's Pointer fields (like S3PT for FPDT), but they have no
+     * ACPI signature of their own and cannot be requested with -T.
+     */
+    if (ACPI_COMPARE_NAMESEG (Signature, ACPI_SIG_UBRT))
+    {
+        Status = DtCreateUbrtSubtableTemplates ();
+    }
+
     return (Status);
+}
+
+
+/*******************************************************************************
+ *
+ * FUNCTION:    DtCreateUbrtSubtableTemplates
+ *
+ * PARAMETERS:  None
+ *
+ * RETURN:      Status
+ *
+ * DESCRIPTION: Create one template file for each UBRT subtable type. These
+ *              are emitted together with the UBRT root template.
+ *
+ ******************************************************************************/
+
+static ACPI_STATUS
+DtCreateUbrtSubtableTemplates (
+    void)
+{
+    static const struct
+    {
+        char                    *Filename;
+        const unsigned char     *Template;
+
+    } Subtables[] =
+    {
+        {"ubrt-ubc",            TemplateUbrtUbc},
+        {"ubrt-ummu",           TemplateUbrtUmmu},
+        {"ubrt-reserved-mem",   TemplateUbrtReservedMem}
+    };
+
+    ACPI_UBRT_HEADER        *Header;
+    char                    *Filename;
+    FILE                    *File;
+    ACPI_STATUS             Status = AE_OK;
+    UINT32                  i;
+
+
+    for (i = 0; i < ACPI_ARRAY_LENGTH (Subtables); i++)
+    {
+        Header = ACPI_CAST_PTR (ACPI_UBRT_HEADER, Subtables[i].Template);
+
+        Filename = FlGenerateFilename (Subtables[i].Filename,
+            FILE_SUFFIX_ASL_CODE);
+        if (!Filename)
+        {
+            fprintf (stderr, "Could not generate output filename\n");
+            return (AE_ERROR);
+        }
+
+        if (!UtQueryForOverwrite (Filename))
+        {
+            continue;
+        }
+
+        File = fopen (Filename, "w+");
+        if (!File)
+        {
+            fprintf (stderr, "Could not open output file %s\n", Filename);
+            return (AE_ERROR);
+        }
+
+        AcpiOsRedirectOutput (File);
+
+        AcpiOsPrintf ("/*\n");
+        AcpiOsPrintf (ACPI_COMMON_HEADER ("iASL Compiler/Disassembler", " * "));
+        AcpiOsPrintf (" * Template for [UBRT] subtable \"%.16s\""
+            " (static data table)\n", Header->Name);
+
+        if (AslGbl_VerboseTemplates)
+        {
+            AcpiOsPrintf (" * Format: [HexOffset DecimalOffset ByteLength]"
+                "  FieldName : HexFieldValue\n */\n\n");
+        }
+        else
+        {
+            AcpiOsPrintf (" * Format: [ByteLength]"
+                "  FieldName : HexFieldValue\n */\n");
+        }
+
+        /* The disassembler recognizes UBRT subtables by their Name field */
+
+        AcpiDmDumpDataTable (ACPI_CAST_PTR (ACPI_TABLE_HEADER,
+            Subtables[i].Template));
+
+        AcpiOsRedirectOutput (stdout);
+        if (ferror (File))
+        {
+            fprintf (stderr, "Could not write output file %s\n", Filename);
+            Status = AE_ERROR;
+        }
+
+        if (fclose (File))
+        {
+            fprintf (stderr, "Could not close output file %s\n", Filename);
+            Status = AE_ERROR;
+        }
+
+        if (ACPI_FAILURE (Status))
+        {
+            return (Status);
+        }
+
+        fprintf (stdout,
+            "Created UBRT subtable template for \"%.16s\", "
+            "written to \"%s\"\n", Header->Name, Filename);
+    }
+
+    return (AE_OK);
 }
 
 
@@ -283,13 +421,7 @@ DtCreateAllTemplates (
 
         if (TableData->Template)
         {
-	    if (ACPI_COMPARE_NAMESEG (TableData->Signature, ACPI_SIG_CDAT))
-		/* Special handling of CDAT */
-                Status = DtCreateOneTemplate (TableData->Signature,
-                    0, NULL);
-	    else
-                Status = DtCreateOneTemplate (TableData->Signature,
-                    0, TableData);
+            Status = DtCreateOneTemplateFile (TableData->Signature, 0);
             if (ACPI_FAILURE (Status))
             {
                 return (Status);
@@ -302,31 +434,31 @@ DtCreateAllTemplates (
      * 1) DSDT/SSDT are AML tables, not data tables
      * 2) FACS and RSDP have non-standard headers
      */
-    Status = DtCreateOneTemplate (ACPI_SIG_DSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_DSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_SSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_SSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_OSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_OSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_FACS, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_FACS, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_RSDP_NAME, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_RSDP_NAME, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
@@ -502,6 +634,26 @@ DtCreateOneTemplate (
         }
     }
 
+
+Cleanup:
+    if (ferror (File))
+    {
+        fprintf (stderr, "Could not write output file %s\n", DisasmFilename);
+        Status = AE_ERROR;
+    }
+
+    if (fclose (File))
+    {
+        fprintf (stderr, "Could not close output file %s\n", DisasmFilename);
+        Status = AE_ERROR;
+    }
+
+    AcpiOsRedirectOutput (stdout);
+    if (ACPI_FAILURE (Status))
+    {
+        return (Status);
+    }
+
     if (TableCount == 0)
     {
         fprintf (stdout,
@@ -517,10 +669,7 @@ DtCreateOneTemplate (
             Signature, TableCount, DisasmFilename);
     }
 
-Cleanup:
-    fclose (File);
-    AcpiOsRedirectOutput (stdout);
-    return (Status);
+    return (AE_OK);
 }
 
 
