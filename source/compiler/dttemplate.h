@@ -2447,4 +2447,16 @@ const unsigned char TemplateXsdt[] =
     0x00,0x00,0x00,0x00                       /* 00000060    "...."     */
 };
 
+/*
+ * Named templates (-T <name>) for objects that have no ACPI signature.
+ * The output file is <name>.asl, in lower case.
+ */
+static const DT_NAMED_TEMPLATE DtNamedTemplates[] =
+{
+    {"UBRT_UBC",    "UBRT UBC Information subtable",           TemplateUbrtUbc},
+    {"UBRT_UMMU",   "UBRT UMMU Information subtable",          TemplateUbrtUmmu},
+    {"UBRT_MEM",    "UBRT Reserved Memory Information subtable", TemplateUbrtReservedMem},
+    {NULL,          NULL,                                      NULL}
+};
+
 #endif

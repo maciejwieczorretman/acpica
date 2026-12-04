@@ -34,7 +34,8 @@ static ACPI_STATUS
 DtCreateOneTemplate (
     char                    *Signature,
     UINT32                  TableCount,
-    const ACPI_DMTABLE_DATA *TableData);
+    const ACPI_DMTABLE_DATA  *TableData,
+    const DT_NAMED_TEMPLATE *Named);
 
 static ACPI_STATUS
 DtCreateAllTemplates (
@@ -187,10 +188,12 @@ Exit:
  * FUNCTION:    DtCreateOneTemplateFile
  *
  * PARAMETERS:  Signature           - ACPI table signature
+ *              TableCount          - Used for SSDTs in same file as DSDT
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Create one template file of the requested signature.
+ * DESCRIPTION: Create one template file of the requested signature, or of
+ *              the requested named (non-ACPI table) template.
  *
  ******************************************************************************/
 
@@ -200,8 +203,18 @@ DtCreateOneTemplateFile (
     UINT32                  TableCount)
 {
     const ACPI_DMTABLE_DATA *TableData;
-    ACPI_STATUS             Status;
+    const DT_NAMED_TEMPLATE *Named;
 
+
+    /* Named templates are not ACPI signatures, check them first */
+
+    for (Named = DtNamedTemplates; Named->Name; Named++)
+    {
+        if (!strcmp (Signature, Named->Name))
+        {
+            return (DtCreateOneTemplate (NULL, 0, NULL, Named));
+        }
+    }
 
     /*
      * Validate signature and get the template data:
@@ -248,8 +261,14 @@ DtCreateOneTemplateFile (
         return (AE_ERROR);
     }
 
-    Status = DtCreateOneTemplate (Signature, TableCount, TableData);
-    return (Status);
+    /* CDAT has no ACPI signature in its binary header. */
+
+    if (ACPI_COMPARE_NAMESEG (Signature, ACPI_SIG_CDAT))
+    {
+        TableData = NULL;
+    }
+
+    return (DtCreateOneTemplate (Signature, TableCount, TableData, NULL));
 }
 
 
@@ -270,6 +289,7 @@ DtCreateAllTemplates (
     void)
 {
     const ACPI_DMTABLE_DATA *TableData;
+    const DT_NAMED_TEMPLATE *Named;
     ACPI_STATUS             Status;
 
 
@@ -283,13 +303,7 @@ DtCreateAllTemplates (
 
         if (TableData->Template)
         {
-	    if (ACPI_COMPARE_NAMESEG (TableData->Signature, ACPI_SIG_CDAT))
-		/* Special handling of CDAT */
-                Status = DtCreateOneTemplate (TableData->Signature,
-                    0, NULL);
-	    else
-                Status = DtCreateOneTemplate (TableData->Signature,
-                    0, TableData);
+            Status = DtCreateOneTemplateFile (TableData->Signature, 0);
             if (ACPI_FAILURE (Status))
             {
                 return (Status);
@@ -302,34 +316,45 @@ DtCreateAllTemplates (
      * 1) DSDT/SSDT are AML tables, not data tables
      * 2) FACS and RSDP have non-standard headers
      */
-    Status = DtCreateOneTemplate (ACPI_SIG_DSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_DSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_SSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_SSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_OSDT, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_OSDT, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_SIG_FACS, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_SIG_FACS, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
     }
 
-    Status = DtCreateOneTemplate (ACPI_RSDP_NAME, 0, NULL);
+    Status = DtCreateOneTemplateFile (ACPI_RSDP_NAME, 0);
     if (ACPI_FAILURE (Status))
     {
         return (Status);
+    }
+
+    /* Named templates for objects that are not ACPI tables */
+
+    for (Named = DtNamedTemplates; Named->Name; Named++)
+    {
+        Status = DtCreateOneTemplate (NULL, 0, NULL, Named);
+        if (ACPI_FAILURE (Status))
+        {
+            return (Status);
+        }
     }
 
     return (AE_OK);
@@ -341,13 +366,16 @@ DtCreateAllTemplates (
  * FUNCTION:    DtCreateOneTemplate
  *
  * PARAMETERS:  Signature           - ACPI signature, NULL terminated.
+ *                                    NULL for a named template.
  *              TableCount          - Used for SSDTs in same file as DSDT
  *              TableData           - Entry in ACPI table data structure.
  *                                    NULL if a special ACPI table.
+ *              Named               - Named (non-ACPI table) template, or NULL
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Create one template source file for the requested ACPI table.
+ * DESCRIPTION: Create one template source file for the requested ACPI table
+ *              or named template.
  *
  ******************************************************************************/
 
@@ -355,7 +383,8 @@ static ACPI_STATUS
 DtCreateOneTemplate (
     char                    *Signature,
     UINT32                  TableCount,
-    const ACPI_DMTABLE_DATA  *TableData)
+    const ACPI_DMTABLE_DATA  *TableData,
+    const DT_NAMED_TEMPLATE *Named)
 {
     char                    *DisasmFilename;
     FILE                    *File;
@@ -367,7 +396,7 @@ DtCreateOneTemplate (
     /* New file will have a .asl suffix */
 
     DisasmFilename = FlGenerateFilename (
-        Signature, FILE_SUFFIX_ASL_CODE);
+        Named ? Named->Name : Signature, FILE_SUFFIX_ASL_CODE);
     if (!DisasmFilename)
     {
         fprintf (stderr, "Could not generate output filename\n");
@@ -395,7 +424,12 @@ DtCreateOneTemplate (
     AcpiOsPrintf ("/*\n");
     AcpiOsPrintf (ACPI_COMMON_HEADER ("iASL Compiler/Disassembler", " * "));
 
-    if (TableCount == 0)
+    if (Named)
+    {
+        AcpiOsPrintf (" * Template for [%s] %s", Named->Name,
+            Named->Description);
+    }
+    else if (TableCount == 0)
     {
         AcpiOsPrintf (" * Template for [%4.4s] ACPI Table",
             Signature);
@@ -408,9 +442,9 @@ DtCreateOneTemplate (
 
     /* Dump the actual ACPI table */
 
-    if (TableData)
+    if (TableData || Named)
     {
-        /* Normal case, tables that appear in AcpiDmTableData */
+        /* Normal case, tables that appear in AcpiDmTableData, and named */
 
         AcpiOsPrintf (" (static data table)\n");
 
@@ -426,7 +460,7 @@ DtCreateOneTemplate (
         }
 
         AcpiDmDumpDataTable (ACPI_CAST_PTR (ACPI_TABLE_HEADER,
-            TableData->Template));
+            Named ? Named->Template : TableData->Template));
     }
     else
     {
@@ -502,7 +536,33 @@ DtCreateOneTemplate (
         }
     }
 
-    if (TableCount == 0)
+
+Cleanup:
+    if (ferror (File))
+    {
+        fprintf (stderr, "Could not write output file %s\n", DisasmFilename);
+        Status = AE_ERROR;
+    }
+
+    if (fclose (File))
+    {
+        fprintf (stderr, "Could not close output file %s\n", DisasmFilename);
+        Status = AE_ERROR;
+    }
+
+    AcpiOsRedirectOutput (stdout);
+    if (ACPI_FAILURE (Status))
+    {
+        return (Status);
+    }
+
+    if (Named)
+    {
+        fprintf (stdout,
+            "Created template for [%s], written to \"%s\"\n",
+            Named->Name, DisasmFilename);
+    }
+    else if (TableCount == 0)
     {
         fprintf (stdout,
             "Created ACPI table template for [%4.4s], "
@@ -517,10 +577,7 @@ DtCreateOneTemplate (
             Signature, TableCount, DisasmFilename);
     }
 
-Cleanup:
-    fclose (File);
-    AcpiOsRedirectOutput (stdout);
-    return (Status);
+    return (AE_OK);
 }
 
 

@@ -106,6 +106,20 @@ typedef struct dt_subtable
 
 
 /*
+ * Templates for objects that are not ACPI tables (no ACPI signature), and
+ * are therefore requested by name with -T. Names must be longer than an
+ * ACPI signature so that they can never collide with one.
+ */
+typedef struct dt_named_template
+{
+    char                    *Name;
+    char                    *Description;
+    const unsigned char     *Template;
+
+} DT_NAMED_TEMPLATE;
+
+
+/*
  * Globals
  */
 
