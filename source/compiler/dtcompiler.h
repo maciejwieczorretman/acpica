@@ -105,23 +105,18 @@ typedef struct dt_subtable
 } DT_SUBTABLE;
 
 
-/* Independently stored objects identified within their parent table */
-
-typedef
-ACPI_STATUS (*DT_TEMPLATE_HANDLER) (
-    const UINT8             *Buffer,
-    UINT32                  Length);
-
-typedef struct dt_subtable_template
+/*
+ * Templates for objects that are not ACPI tables (no ACPI signature), and
+ * are therefore requested by name with -T. Names must be longer than an
+ * ACPI signature so that they can never collide with one.
+ */
+typedef struct dt_named_template
 {
-    char                    *ParentSignature;
-    char                    *LocalId;
-    char                    *Filename;
-    const UINT8             *Template;
-    UINT32                  Length;
-    DT_TEMPLATE_HANDLER     Handler;
+    char                    *Name;
+    char                    *Description;
+    const unsigned char     *Template;
 
-} DT_SUBTABLE_TEMPLATE;
+} DT_NAMED_TEMPLATE;
 
 
 /*

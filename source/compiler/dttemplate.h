@@ -2550,20 +2550,15 @@ const unsigned char TemplateXsdt[] =
 };
 
 /*
- * Companion templates. LocalId is scoped to ParentSignature, not an ACPI
- * signature or a required binary field. Filenames are output labels only.
- * Handlers receive the actual buffer length instead of inferring it from
- * a nonstandard table header.
+ * Named templates (-T <name>) for objects that have no ACPI signature.
+ * The output file is <name>.asl, in lower case.
  */
-static const DT_SUBTABLE_TEMPLATE DtSubtableTemplates[] =
+static const DT_NAMED_TEMPLATE DtNamedTemplates[] =
 {
-    {ACPI_SIG_UBRT, "ubc", "ubrt-ubc", TemplateUbrtUbc,
-        sizeof (TemplateUbrtUbc), AcpiDmDumpUbrtTable},
-    {ACPI_SIG_UBRT, "ummu", "ubrt-ummu", TemplateUbrtUmmu,
-        sizeof (TemplateUbrtUmmu), AcpiDmDumpUbrtTable},
-    {ACPI_SIG_UBRT, "ub_reserved_mem", "ubrt-reserved-mem", TemplateUbrtReservedMem,
-        sizeof (TemplateUbrtReservedMem), AcpiDmDumpUbrtTable},
-    {NULL, NULL, NULL, NULL, 0, NULL}
+    {"UBRT_UBC",    "UBRT UBC Information subtable",           TemplateUbrtUbc},
+    {"UBRT_UMMU",   "UBRT UMMU Information subtable",          TemplateUbrtUmmu},
+    {"UBRT_MEM",    "UBRT Reserved Memory Information subtable", TemplateUbrtReservedMem},
+    {NULL,          NULL,                                      NULL}
 };
 
 #endif

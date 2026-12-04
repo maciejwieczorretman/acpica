@@ -35,7 +35,7 @@ DtCreateOneTemplate (
     char                    *Signature,
     UINT32                  TableCount,
     const ACPI_DMTABLE_DATA  *TableData,
-    const DT_SUBTABLE_TEMPLATE *Subtable);
+    const DT_NAMED_TEMPLATE *Named);
 
 static ACPI_STATUS
 DtCreateAllTemplates (
@@ -192,8 +192,8 @@ Exit:
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Create the requested table template and its registered
- *              companion templates. Local names are not ACPI signatures.
+ * DESCRIPTION: Create one template file of the requested signature, or of
+ *              the requested named (non-ACPI table) template.
  *
  ******************************************************************************/
 
@@ -203,9 +203,18 @@ DtCreateOneTemplateFile (
     UINT32                  TableCount)
 {
     const ACPI_DMTABLE_DATA *TableData;
-    const DT_SUBTABLE_TEMPLATE *Subtable;
-    ACPI_STATUS             Status;
+    const DT_NAMED_TEMPLATE *Named;
 
+
+    /* Named templates are not ACPI signatures, check them first */
+
+    for (Named = DtNamedTemplates; Named->Name; Named++)
+    {
+        if (!strcmp (Signature, Named->Name))
+        {
+            return (DtCreateOneTemplate (NULL, 0, NULL, Named));
+        }
+    }
 
     /*
      * Validate signature and get the template data:
@@ -259,25 +268,7 @@ DtCreateOneTemplateFile (
         TableData = NULL;
     }
 
-    Status = DtCreateOneTemplate (Signature, TableCount, TableData, NULL);
-    if (ACPI_FAILURE (Status))
-    {
-        return (Status);
-    }
-
-    for (Subtable = DtSubtableTemplates; Subtable->ParentSignature; Subtable++)
-    {
-        if (!strcmp (Signature, Subtable->ParentSignature))
-        {
-            Status = DtCreateOneTemplate (NULL, 0, NULL, Subtable);
-            if (ACPI_FAILURE (Status))
-            {
-                return (Status);
-            }
-        }
-    }
-
-    return (AE_OK);
+    return (DtCreateOneTemplate (Signature, TableCount, TableData, NULL));
 }
 
 
@@ -298,6 +289,7 @@ DtCreateAllTemplates (
     void)
 {
     const ACPI_DMTABLE_DATA *TableData;
+    const DT_NAMED_TEMPLATE *Named;
     ACPI_STATUS             Status;
 
 
@@ -354,6 +346,17 @@ DtCreateAllTemplates (
         return (Status);
     }
 
+    /* Named templates for objects that are not ACPI tables */
+
+    for (Named = DtNamedTemplates; Named->Name; Named++)
+    {
+        Status = DtCreateOneTemplate (NULL, 0, NULL, Named);
+        if (ACPI_FAILURE (Status))
+        {
+            return (Status);
+        }
+    }
+
     return (AE_OK);
 }
 
@@ -362,16 +365,17 @@ DtCreateAllTemplates (
  *
  * FUNCTION:    DtCreateOneTemplate
  *
- * PARAMETERS:  Signature           - ACPI signature, NULL for a companion.
+ * PARAMETERS:  Signature           - ACPI signature, NULL terminated.
+ *                                    NULL for a named template.
  *              TableCount          - Used for SSDTs in same file as DSDT
  *              TableData           - Entry in ACPI table data structure.
  *                                    NULL if a special ACPI table.
- *              Subtable            - Companion template, NULL for a root.
+ *              Named               - Named (non-ACPI table) template, or NULL
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Write exactly one template file. A companion is decoded by
- *              its registered handler, not by probing a global signature.
+ * DESCRIPTION: Create one template source file for the requested ACPI table
+ *              or named template.
  *
  ******************************************************************************/
 
@@ -380,7 +384,7 @@ DtCreateOneTemplate (
     char                    *Signature,
     UINT32                  TableCount,
     const ACPI_DMTABLE_DATA  *TableData,
-    const DT_SUBTABLE_TEMPLATE *Subtable)
+    const DT_NAMED_TEMPLATE *Named)
 {
     char                    *DisasmFilename;
     FILE                    *File;
@@ -392,7 +396,7 @@ DtCreateOneTemplate (
     /* New file will have a .asl suffix */
 
     DisasmFilename = FlGenerateFilename (
-        Subtable ? Subtable->Filename : Signature, FILE_SUFFIX_ASL_CODE);
+        Named ? Named->Name : Signature, FILE_SUFFIX_ASL_CODE);
     if (!DisasmFilename)
     {
         fprintf (stderr, "Could not generate output filename\n");
@@ -420,10 +424,10 @@ DtCreateOneTemplate (
     AcpiOsPrintf ("/*\n");
     AcpiOsPrintf (ACPI_COMMON_HEADER ("iASL Compiler/Disassembler", " * "));
 
-    if (Subtable)
+    if (Named)
     {
-        AcpiOsPrintf (" * Template for [%4.4s/%s] native subtable",
-            Subtable->ParentSignature, Subtable->LocalId);
+        AcpiOsPrintf (" * Template for [%s] %s", Named->Name,
+            Named->Description);
     }
     else if (TableCount == 0)
     {
@@ -438,9 +442,9 @@ DtCreateOneTemplate (
 
     /* Dump the actual ACPI table */
 
-    if (TableData || Subtable)
+    if (TableData || Named)
     {
-        /* Static table data, with an explicit handler for a companion */
+        /* Normal case, tables that appear in AcpiDmTableData, and named */
 
         AcpiOsPrintf (" (static data table)\n");
 
@@ -455,31 +459,8 @@ DtCreateOneTemplate (
                 "  FieldName : HexFieldValue\n */\n");
         }
 
-        if (Subtable)
-        {
-            Status = Subtable->Handler (Subtable->Template, Subtable->Length);
-            if (ACPI_FAILURE (Status))
-            {
-                fprintf (stderr, "Could not emit template [%4.4s/%s]: %s\n",
-                    Subtable->ParentSignature, Subtable->LocalId,
-                    AcpiFormatException (Status));
-                goto Cleanup;
-            }
-
-            if (AslGbl_VerboseTemplates)
-            {
-                AcpiOsPrintf ("\n%s: Length %u (0x%X)\n\n",
-                    ACPI_RAW_TABLE_DATA_HEADER, Subtable->Length,
-                    Subtable->Length);
-                AcpiUtDumpBuffer (ACPI_CAST_PTR (UINT8, Subtable->Template),
-                    Subtable->Length, DB_BYTE_DISPLAY, 0);
-            }
-        }
-        else
-        {
-            AcpiDmDumpDataTable (ACPI_CAST_PTR (ACPI_TABLE_HEADER,
-                TableData->Template));
-        }
+        AcpiDmDumpDataTable (ACPI_CAST_PTR (ACPI_TABLE_HEADER,
+            Named ? Named->Template : TableData->Template));
     }
     else
     {
@@ -575,11 +556,11 @@ Cleanup:
         return (Status);
     }
 
-    if (Subtable)
+    if (Named)
     {
         fprintf (stdout,
-            "Created subtable template for [%4.4s/%s], written to \"%s\"\n",
-            Subtable->ParentSignature, Subtable->LocalId, DisasmFilename);
+            "Created template for [%s], written to \"%s\"\n",
+            Named->Name, DisasmFilename);
     }
     else if (TableCount == 0)
     {
